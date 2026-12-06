@@ -51,8 +51,11 @@ export function actor(headers:IncomingHttpHeaders):Actor {
     if (!headers['x-inspection-role']||!headers['x-inspection-user']) {
         throw new DeskError(401,'actor','需声明处理岗位和操作员');
     }
+    const rawRole=headers['x-inspection-role'];
+    // 授权工位在部分入口也写作 workstation/bench，统一归到 station 岗位。
+    const normalized=rawRole==='workstation'||rawRole==='bench' ? 'station' : rawRole;
     return {id:id(headers['x-inspection-user']),
-        role:choose(headers['x-inspection-role'],['merchant','desk','lab','carrier'] as Role[],'岗位')};
+        role:choose(normalized,['merchant','desk','lab','carrier','station'] as Role[],'岗位')};
 }
 
 export function photo(value:unknown) {

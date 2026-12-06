@@ -62,7 +62,9 @@ export function labOptions(state:State,item:Item,at:number) {
 export function assign(state:State,itemId:string,expected:number,id:string,at:number) {
     const item=find(state.items,itemId,'item');
     assertVersion(item.revision,expected);
-    if (item.status!=='received'||item.custodian!=='desk') {
+    const modificationRecheck=item.status==='recheck'&&Object.values(state.modifications)
+        .some(row=>row.item===itemId&&row.state==='reviewing');
+    if ((item.status!=='received'&&!modificationRecheck)||item.custodian!=='desk') {
         conflict('assignment_state','实物须在柜台保管并尚未分配');
     }
     if (Object.values(state.returns).some(row=>row.item===itemId&&row.acknowledgedAt===undefined)) {

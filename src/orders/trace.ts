@@ -4,6 +4,7 @@ import {
 import { authorization } from './intake.js';
 import { openHolds } from '../release/certificate.js';
 import { labOptions } from '../lab/dispatch.js';
+import { openModification } from '../processing/modification.js';
 
 function findings(state:State,item:Item) {
     return item.reports.map(id=>find(state.reports,id,'report'));
@@ -21,12 +22,14 @@ export function trace(state:State,id:string,actor:Actor) {
     }
     return {item,order:{id:order.id,merchant:order.merchant,policy:order.policy.id},
         reports:findings(state,item),assignments:item.assignments.map(key=>state.assignments[key]),
-        holds:Object.values(state.holds).filter(row=>row.item===id)};
+        holds:Object.values(state.holds).filter(row=>row.item===id),
+        modifications:Object.values(state.modifications).filter(row=>row.item===id)};
 }
 
 function pending(state:State,item:Item,at:number) {
     const id=item.definition.id;
     const holds=openHolds(state,id);
+    const modification=openModification(state,id);
     switch(item.status) {
         case 'expected':
             return {next:'receive',reason:'waiting_for_item',ids:[]};
@@ -51,11 +54,19 @@ function pending(state:State,item:Item,at:number) {
                 :{next:'await_lab_return',reason:'lab_has_item',ids:item.reports.slice(-1)};
         case 'certified':
             return holds.length?{next:'review',reason:'hold',ids:holds.map(row=>row.id)}
+                :modification?{next:'modification',reason:'modification_open',ids:[modification.id]}
                 :{next:'dispatch',reason:'active_certificate',ids:item.certificate?[item.certificate]:[]};
+        case 'processing':
+            return {next:modification?.state==='handed'?'station_takeover':
+                    modification?.state==='working'?'station_complete':
+                    modification?.state==='completed'?'station_return':'process_modification',
+                reason:'ring_processing',ids:modification?[modification.id]:[]};
+        case 'recheck':
+            return {next:'review_modification',reason:'post_process_recheck',ids:modification?[modification.id]:[]};
         case 'shipped': {
-            const waybill=Object.values(state.waybills).find(row=>row.rejectedAt===undefined&&row.items.includes(id));
+            const waybill=Object.values(state.waybills).find(row=>row.rejectedAt===undefined&&row.voidedAt===undefined&&row.items.includes(id));
             const certificate=item.certificate&&state.certificates[item.certificate];
-            const problem=holds.length||!certificate||certificate.revokedAt!==undefined;
+            const problem=holds.length||!certificate||certificate.revokedAt!==undefined||!!modification;
             return {next:waybill?.acceptedAt!==undefined?'shipped_history':problem?'review':'await_carrier',
                 reason:problem?'shipment_attention':'released',ids:waybill?[waybill.id]:[]};
         }

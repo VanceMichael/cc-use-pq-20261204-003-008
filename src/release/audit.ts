@@ -18,10 +18,10 @@ export function auditRelease(state:State) {
             if (!item||!cert||cert.item!==id||cert.serial!==bill.seals[index]) {
                 issues.push({id,kind:'invalid_waybill_binding'});
             }
-            if (bill.rejectedAt===undefined&&waybillsByItem.has(id)) {
+            if (bill.rejectedAt===undefined&&bill.voidedAt===undefined&&waybillsByItem.has(id)) {
                 issues.push({id,kind:'double_shipment'});
             }
-            if (bill.rejectedAt===undefined) {
+            if (bill.rejectedAt===undefined&&bill.voidedAt===undefined) {
                 waybillsByItem.set(id,bill.id);
             }
         });
@@ -50,7 +50,7 @@ export function auditRelease(state:State) {
         if (cert && (!state.reports[cert.report]?.conforms||state.reports[cert.report].item!==id)) {
             issues.push({id,kind:'certificate_without_report'});
         }
-        if (item.status==='shipped'&&!waybillsByItem.has(id)) {
+        if (item.status==='shipped'&&!Object.values(state.waybills).some(bill=>bill.items.includes(id))) {
             issues.push({id,kind:'missing_waybill'});
         }
         for (const assigned of item.assignments) {
@@ -78,6 +78,32 @@ export function auditRelease(state:State) {
         for (const [i,line] of receipt.items.entries()) {
             if (bill.items[i]!==line.item||bill.seals[i]!==line.seal||bill.certificates[i]!==line.certificate) {
                 issues.push({id:line.item,kind:'inconsistent_delivery'});
+            }
+        }
+    }
+    for (const mod of Object.values(state.modifications)) {
+        const item=state.items[mod.item];
+        if (!item||mod.order!==item.order) {
+            issues.push({id:mod.id,kind:'modification_binding'});
+        }
+        if (!state.stations[mod.station]) {
+            issues.push({id:mod.id,kind:'missing_station'});
+        }
+        const oldCert=mod.oldCertificate?state.certificates[mod.oldCertificate]:undefined;
+        // 加工受理后旧证按设计停止适用（revokedAt 即停止时点），这里只校验绑定关系。
+        if (!oldCert||oldCert.item!==mod.item) {
+            issues.push({id:mod.id,kind:'modification_old_certificate'});
+        }
+        for (const billId of mod.voidedWaybills) {
+            const bill=state.waybills[billId];
+            if (!bill||bill.voidedAt===undefined||!bill.items.includes(mod.item)) {
+                issues.push({id:mod.id,kind:'modification_void_bill'});
+            }
+        }
+        if (mod.state==='approved') {
+            const newCert=mod.newCertificate?state.certificates[mod.newCertificate]:undefined;
+            if (!newCert||newCert.item!==mod.item||item?.certificate!==mod.newCertificate) {
+                issues.push({id:mod.id,kind:'modification_new_certificate'});
             }
         }
     }

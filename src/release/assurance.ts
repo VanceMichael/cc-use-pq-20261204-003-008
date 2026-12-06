@@ -4,7 +4,7 @@ import {
 import { fingerprint } from '../store/journal.js';
 import { openHolds } from './certificate.js';
 
-type Cause='no_report'|'not_conforming'|'material'|'weight'|'chain'|'stopped'|'revoked'|'certificate'|'delivery';
+type Cause='no_report'|'not_conforming'|'material'|'weight'|'chain'|'stopped'|'revoked'|'certificate'|'delivery'|'voided';
 
 function unique(values:Cause[]) {
     return [...new Set(values)];
@@ -42,7 +42,11 @@ function checkReport(state:State,item:Item,certificate:string) {
     if (cert.material!==report.identifiedMaterial||item.definition.material!==cert.material) {
         issue.push('material');
     }
-    if (cert.weightMg!==report.measuredMg||Math.abs(cert.weightMg-item.definition.weightMg)>order.policy.toleranceMg) {
+    // 加工续办证书的重量是加工后重新确认的值：若重量维度已在加工复验中重新确认，
+    // 不再用加工前报告的测重去否定新证；否则仍按原容差核对。
+    const weightReconfirmed=!!cert.continuation&&cert.continuation.reconfirmed.includes('weight');
+    if (!weightReconfirmed
+        &&(cert.weightMg!==report.measuredMg||Math.abs(cert.weightMg-item.definition.weightMg)>order.policy.toleranceMg)) {
         issue.push('weight');
     }
     return issue;
@@ -81,6 +85,9 @@ function releaseHistory(state:State,bill:Waybill) {
         }
         if (cert?.revokedAt!==undefined) {
             issues.push('revoked');
+        }
+        if (bill.voidedAt!==undefined) {
+            issues.push('voided');
         }
         if (delivery&&!delivery.items.some(row=>row.item===key&&row.seal===bill.seals[i]&&row.certificate===id)) {
             issues.push('delivery');

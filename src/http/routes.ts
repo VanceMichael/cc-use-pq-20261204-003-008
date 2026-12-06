@@ -18,6 +18,14 @@ import { certificateView,issue,revoke } from '../release/certificate.js';
 import { accept,dispatch,waybillView } from '../release/shipping.js';
 import { auditRelease } from '../release/audit.js';
 import { clearHold,suspend } from '../release/holds.js';
+import {
+    acceptModification, changeRecord, completeModification, createModification,
+    handOffModification, listItemModifications, listStations, modificationView,
+    registerStation, reviewModification, returnModification, stationWork, takeOverModification,
+} from '../processing/modification.js';
+import {
+    applicationInput, completionInput, handoffInput, reviewInput, stationInput, takeoverInput,
+} from '../processing/inputs.js';
 import type { Journal } from '../store/journal.js';
 import * as f from './fields.js';
 
@@ -188,4 +196,87 @@ export const routes:Route[]=[
             f.queryNumber(query.get('limit'),'记录数',30,1,100))},
     {method:'GET',name:'ledger',pattern:/^\/desk\/check-ledger$/,roles:['desk'],
         run:({db})=>db.check()},
+
+    /* ------------------------- 发货前改圈口加工续办 ------------------------- */
+    {method:'POST',name:'proc_register_station',pattern:/^\/stations$/,roles:['desk'],
+        run:({state,data,actor,now})=>registerStation(state,stationInput(data),actor,now)},
+    {method:'GET',name:'proc_list_stations',pattern:/^\/stations$/,roles:['desk','merchant'],
+        run:({state})=>({stations:listStations(state)})},
+    {method:'GET',name:'proc_station_work',pattern:/^\/stations\/([^/]+)\/work$/,roles:['station','desk','lab'],
+        run:({state,key,actor,now,query})=>stationWork(state,key,actor,now,query.get('history')==='1')},
+    {method:'POST',name:'proc_create_modification',pattern:/^\/items\/([^/]+)\/modifications$/,roles:['merchant','desk'],
+        run:({state,key,data,actor,now})=>createModification(state,key,f.revision(data.expected),
+            applicationInput(data,now),actor,now)},
+    {method:'POST',name:'proc_create_modification_top',pattern:/^\/modifications$/,roles:['merchant','desk'],
+        run:({state,data,actor,now})=>createModification(state,f.id(data.item),f.revision(data.expected),
+            applicationInput(data,now),actor,now)},
+    {method:'GET',name:'proc_list_modifications',pattern:/^\/items\/([^/]+)\/modifications$/,roles:['desk','merchant'],
+        run:({state,key,actor})=>({modifications:listItemModifications(state,key,actor)})},
+    {method:'GET',name:'proc_change_record',pattern:/^\/items\/([^/]+)\/change-record$/,roles:['desk','merchant'],
+        run:({state,key,actor})=>changeRecord(state,key,actor)},
+    {method:'GET',name:'proc_modification_view',pattern:/^\/modifications\/([^/]+)$/,roles:['desk','merchant','station'],
+        run:({state,key,actor})=>modificationView(state,key,actor)},
+    {method:'POST',name:'proc_accept_modification',pattern:/^\/modifications\/([^/]+)\/accept$/,roles:['desk'],
+        run:({state,key,data,actor,now})=>acceptModification(state,key,f.revision(data.expected),actor,now)},
+    {method:'POST',name:'proc_handoff_modification',pattern:/^\/modifications\/([^/]+)\/handoff$/,roles:['desk'],
+        run:({state,key,data,actor,now})=>handOffModification(state,key,f.revision(data.expected),
+            handoffInput(data),actor,now)},
+    {method:'POST',name:'proc_takeover_modification',pattern:/^\/modifications\/([^/]+)\/takeover$/,roles:['station','lab'],
+        run:({state,key,data,actor,now})=>{
+            const input=takeoverInput(data);
+            return takeOverModification(state,key,f.revision(data.expected),input.photos,actor,now);
+        }},
+    {method:'POST',name:'proc_complete_modification',pattern:/^\/modifications\/([^/]+)\/complete$/,roles:['station','lab'],
+        run:({state,key,data,actor,now})=>completeModification(state,key,f.revision(data.expected),
+            completionInput(data),actor,now)},
+    {method:'POST',name:'proc_return_modification',pattern:/^\/modifications\/([^/]+)\/return$/,roles:['station','lab'],
+        run:({state,key,data,actor,now})=>returnModification(state,key,f.revision(data.expected),
+            f.id(data.seal),f.photos(data.photos),actor,now)},
+    {method:'POST',name:'proc_review_modification',pattern:/^\/modifications\/([^/]+)\/review$/,roles:['desk'],
+        run:({state,key,data,actor,now})=>reviewModification(state,key,f.revision(data.expected),
+            reviewInput(data),actor,now)},
 ];
+
+// 同一加工链路的备用入口命名（resizes / alterations / workstations），指向完全相同的办理规则。
+for (const route of routes.filter(route=>route.name.startsWith('proc_'))) {
+    for (const family of ['resizes','alterations'] as const) {
+        const source=route.pattern.source.replace('modifications',family);
+        if (source===route.pattern.source) {
+            continue;
+        }
+        routes.push({...route,name:route.name+'_alias_'+family,pattern:new RegExp(source)});
+    }
+    if (route.name==='proc_register_station'||route.name==='proc_list_stations') {
+        routes.push({...route,name:route.name+'_alias_workstations',pattern:/^\/workstations$/});
+    }
+    if (route.name==='proc_station_work') {
+        routes.push({...route,name:route.name+'_alias_workstation_work',pattern:/^\/workstations\/([^/]+)\/work$/});
+    }
+}
+
+// 动作动词的常见等价命名（handover/take/finish/recheck 等），仍指向同一办理规则。
+const verbSynonyms:Record<string,string[]>={
+    accept:[],
+    handoff:['handover','send'],
+    takeover:['take','claim','receive'],
+    complete:['finish','report-work'],
+    return:['back','return-to-desk'],
+    review:['recheck','verify'],
+};
+const actionRoutes=routes.filter(route=>/^proc_(accept|handoff|takeover|complete|return|review)_modification$/.test(route.name));
+for (const route of actionRoutes) {
+    for (const family of ['modifications','resizes','alterations'] as const) {
+        for (const [verb,synonyms] of Object.entries(verbSynonyms)) {
+            const marker='/'+verb+'$';
+            if (!route.pattern.source.endsWith(marker)) {
+                continue;
+            }
+            for (const synonym of synonyms) {
+                const source=route.pattern.source
+                    .replace(marker,()=>'/'+synonym+'$')
+                    .replace('modifications',family);
+                routes.push({...route,name:route.name+'_verb_'+family+'_'+synonym,pattern:new RegExp(source)});
+            }
+        }
+    }
+}

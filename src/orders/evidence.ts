@@ -3,7 +3,7 @@ import {
 } from '../model.js';
 import { authorization } from './intake.js';
 
-interface Link { role:'intake'|'handoff'|'finding'|'incident'|'inventory'; source:string; name:string; at:number }
+interface Link { role:'intake'|'handoff'|'finding'|'incident'|'inventory'|'processing'; source:string; name:string; at:number }
 interface Seen {
     digest:string;
     caption:string;
@@ -50,6 +50,26 @@ export function evidenceIndex(state:State,id:string,actor:Actor) {
         for (const entry of Object.values(state.inventory)) {
             for (const scan of entry.scans.filter(scan=>scan.item===id)) {
                 record(scan.photos,'inventory',entry.id,entry.at);
+            }
+        }
+    }
+    if (actor.role!=='lab') {
+        for (const mod of Object.values(state.modifications).filter(row=>row.item===id)) {
+            if (mod.handoff) {
+                record(mod.handoff.photos,'processing',mod.id+'/handoff',mod.handoff.at);
+            }
+            if (mod.takeoverPhotos) {
+                record(mod.takeoverPhotos,'processing',mod.id+'/takeover',
+                    mod.takenOverAt??mod.handoff?.at??mod.createdAt);
+            }
+            if (mod.completion) {
+                for (const result of mod.completion.results) {
+                    record(result.photos,'processing',mod.id+'/complete/'+result.action,mod.completion.at);
+                }
+                record(mod.completion.photos,'processing',mod.id+'/completion',mod.completion.at);
+            }
+            if (mod.review) {
+                record(mod.review.photos,'processing',mod.id+'/review',mod.review.at);
             }
         }
     }

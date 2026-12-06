@@ -17,6 +17,9 @@ export function rejectPickup(state:State,id:string,scans:BackScan[],reason:strin
     if (bill.carrier!==actor.id) {
         forbid('只有该运单指定承运人可以退交');
     }
+    if (bill.voidedAt!==undefined) {
+        conflict('waybill_voided','运单已因实物加工作废，无需退交');
+    }
     if (bill.acceptedAt!==undefined||bill.rejectedAt!==undefined||bill.at>at) {
         conflict('pickup_state','已正式签收的运单不能按拒收退交');
     }
@@ -91,9 +94,10 @@ export function carrierDesk(state:State,actor:Actor,after:string|undefined,limit
             const valid=item.certificate&&state.certificates[item.certificate]?.revokedAt===undefined;
             return !valid||openHolds(state,key).length>0;
         });
-        const next=receipt?'delivered':bill.rejectedAt!==undefined?'returned':stopped?
-            'await_desk':bill.acceptedAt===undefined?'accept':'confirm_delivery';
-        return {id:bill.id,at:bill.at,recipient:bill.destination,count:bill.items.length,next,delivery:receipt?.id};
+        const next=receipt?'delivered':bill.rejectedAt!==undefined?'returned':bill.voidedAt!==undefined?
+            'voided':stopped?'await_desk':bill.acceptedAt===undefined?'accept':'confirm_delivery';
+        return {id:bill.id,at:bill.at,recipient:bill.destination,count:bill.items.length,next,delivery:receipt?.id,
+            voidedAt:bill.voidedAt??null,voidReason:bill.voidReason??null};
     });
     return {waybills:rows,next:bills.length>limit?rows.at(-1)?.id:null};
 }

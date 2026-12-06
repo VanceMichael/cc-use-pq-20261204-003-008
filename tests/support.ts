@@ -21,8 +21,8 @@ export const findings=(omit?:string)=>checks.filter(value=>value!==omit).map(che
     check,outcome:'pass',result:'独立观察确认',photos:[photo('finding-'+check)],
 }));
 
-const staff:Record<Role,string>={desk:'desk',merchant:'seller',lab:'lab-a',carrier:'truck'};
-type Settings={role?:Role;actor?:string;key?:string;expect?:number};
+const staff:Record<Role,string>={desk:'desk',merchant:'seller',lab:'lab-a',carrier:'truck',station:'bench-1'};
+type Settings={role?:Role|'workstation'|'bench';actor?:string;key?:string;expect?:number};
 
 export async function system(t:TestContext) {
     const root=await mkdtemp(join(tmpdir(),'inspection-test-'));
@@ -55,7 +55,7 @@ export async function system(t:TestContext) {
         const role=config.role??'desk';
         const response=await fetch(base+target,{method:body===undefined?'GET':'POST',
             body:body===undefined?undefined:JSON.stringify(body),
-            headers:{'content-type':'application/json','x-inspection-role':role,'x-inspection-user':config.actor??staff[role],
+            headers:{'content-type':'application/json','x-inspection-role':role,'x-inspection-user':config.actor??staff[role as Role],
                 'idempotency-key':config.key??'request-'+ ++serial}});
         const data=await response.json();
         if(config.expect!==undefined) {

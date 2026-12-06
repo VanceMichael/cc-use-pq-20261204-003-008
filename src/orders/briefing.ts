@@ -3,7 +3,8 @@ import {
     type Actor,type Item,type State,
 } from '../model.js';
 
-type Kind='lab_delay'|'returned_to_desk'|'inspection_failed'|'certificate_ready'|'certificate_revoked'|'dispatch'|'merchant_return';
+type Kind='lab_delay'|'returned_to_desk'|'inspection_failed'|'certificate_ready'|'certificate_revoked'|'dispatch'|'merchant_return'
+    |'modification_accepted'|'modification_completed'|'modification_closed';
 export interface Briefing {
     id:string;
     item:string;
@@ -24,8 +25,11 @@ function fact(state:State,item:Item,kind:Kind,at:number) {
     const lastReport=item.reports.at(-1);
     const report=lastReport?state.reports[lastReport]:undefined;
     const certificate=item.certificate?state.certificates[item.certificate]:undefined;
-    const active=Object.values(state.waybills).find(row=>row.items.includes(item.definition.id)&&row.rejectedAt===undefined);
+    const active=Object.values(state.waybills).find(row=>row.items.includes(item.definition.id)&&row.rejectedAt===undefined&&row.voidedAt===undefined);
     const returned=Object.values(state.returns).find(row=>row.item===item.definition.id&&row.acknowledgedAt===undefined);
+    const modification=Object.values(state.modifications)
+        .filter(row=>row.item===item.definition.id)
+        .sort((a,b)=>b.createdAt-a.createdAt)[0];
     switch(kind) {
         case 'lab_delay':
             return job&&(job.state==='created'||job.state==='working')&&job.due<=at
@@ -47,11 +51,23 @@ function fact(state:State,item:Item,kind:Kind,at:number) {
             return active?{basis:active.id,text:'本件已列入出库运单，承运状态以扫描回执为准。'}:undefined;
         case 'merchant_return':
             return returned?{basis:returned.id,text:'本件请按退回通知与柜台核对原封条。'}:undefined;
+        case 'modification_accepted':
+            return modification&&modification.acceptedAt!==undefined
+                ?{basis:modification.id+'-accepted',text:'买家确认的改圈加工申请已受理，加工前证书已停止适用，加工与复验资料将持续留档。'}:undefined;
+        case 'modification_completed':
+            return modification&&modification.completion
+                ?{basis:modification.id+'-completed',text:modification.completion.complete
+                    ?'工位已登记加工完工，等待柜台复验核对。':'工位完工登记显示未按申请完成，柜台将核对处理。'}:undefined;
+        case 'modification_closed':
+            return modification&&modification.closedAt!==undefined
+                ?{basis:modification.id+'-closed',text:modification.state==='approved'
+                    ?'加工复验已通过，可按加工后证书安排发运，变更前后资料可查询。'
+                    :'加工复验未获通过，本件暂不能按加工后状态发运。'}:undefined;
     }
 }
 
 export const kinds:Kind[]=['lab_delay','returned_to_desk','inspection_failed','certificate_ready',
-    'certificate_revoked','dispatch','merchant_return'];
+    'certificate_revoked','dispatch','merchant_return','modification_accepted','modification_completed','modification_closed'];
 
 export function makeBriefing(state:State,id:string,kind:Kind,key:string,actor:Actor,at:number) {
     const item=find(state.items,id,'item');

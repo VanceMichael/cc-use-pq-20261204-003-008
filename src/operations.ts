@@ -11,7 +11,7 @@ function parts(state:State,id:string,now:number) {
         const labId=item.assignments.at(-1);
         const latest=labId?state.assignments[labId]:undefined;
         const incident=Object.values(state.incidents).find(row=>row.item===key&&row.state!=='closed');
-        const bill=Object.values(state.waybills).find(row=>row.items.includes(key)&&row.rejectedAt===undefined);
+        const bill=Object.values(state.waybills).find(row=>row.items.includes(key)&&row.rejectedAt===undefined&&row.voidedAt===undefined);
         const receipt=bill?Object.values(state.deliveries).find(row=>row.waybill===bill.id):undefined;
         const rows:{item:string;action:string;source?:string;since:number}[]=[];
         if (cert?.revokedAt!==undefined&&bill){
@@ -23,6 +23,21 @@ function parts(state:State,id:string,now:number) {
         }
         for (const hold of holds) {
             rows.push({item:key,action:'resolve_hold',source:hold.id,since:hold.openedAt});
+        }
+        for (const mod of Object.values(state.modifications).filter(row=>row.item===key)) {
+            if (mod.state==='applied') {
+                rows.push({item:key,action:'accept_modification',source:mod.id,since:mod.createdAt});
+            } else if (mod.state==='accepted') {
+                rows.push({item:key,action:'hand_modification_to_station',source:mod.id,since:mod.acceptedAt??mod.createdAt});
+            } else if (mod.state==='handed') {
+                rows.push({item:key,action:'await_station_takeover',source:mod.id,since:mod.handoff?.at??mod.acceptedAt??mod.createdAt});
+            } else if (mod.state==='working') {
+                rows.push({item:key,action:'await_modification_completion',source:mod.id,since:mod.takenOverAt??mod.handoff?.at??mod.createdAt});
+            } else if (mod.state==='completed') {
+                rows.push({item:key,action:'collect_completed_modification',source:mod.id,since:mod.completion?.at??mod.createdAt});
+            } else if (mod.state==='reviewing') {
+                rows.push({item:key,action:'review_modification',source:mod.id,since:mod.returnedAt??mod.completion?.at??mod.createdAt});
+            }
         }
         if (latest&&['created','working'].includes(latest.state)&&latest.due<=now&&!incident) {
             rows.push({item:key,action:latest.state==='created'?'replace_unclaimed_assignment':'contact_lab',
@@ -39,7 +54,7 @@ function parts(state:State,id:string,now:number) {
 export function orderHealth(state:State,id:string,now:number) {
     const {order,items,actions}=parts(state,id,now);
     const lookup=new Set(order.items);
-    const activeWaybills=Object.values(state.waybills).filter(row=>row.rejectedAt===undefined&&row.items.some(key=>lookup.has(key)));
+    const activeWaybills=Object.values(state.waybills).filter(row=>row.rejectedAt===undefined&&row.voidedAt===undefined&&row.items.some(key=>lookup.has(key)));
     const delivered=Object.values(state.deliveries).flatMap(row=>row.items.filter(entry=>lookup.has(entry.item)));
     const returned=items.filter(value=>value.item.status==='returned').map(value=>value.key);
     const incidents=actions.sort((a,b)=>a.since-b.since||compare(a.item,b.item)||compare(a.action,b.action));

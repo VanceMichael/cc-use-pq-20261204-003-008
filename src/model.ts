@@ -1,7 +1,15 @@
-export type Role = 'merchant' | 'desk' | 'lab' | 'carrier';
+export type Role = 'merchant' | 'desk' | 'lab' | 'carrier' | 'station';
 export type Material = 'jade' | 'crystal' | 'pearl' | 'gold' | 'silver';
 export type Check = 'identity' | 'material' | 'weight' | 'appearance';
-export type ItemStatus = 'expected' | 'received' | 'assigned' | 'inspected' | 'certified' | 'held' | 'shipped' | 'returned';
+export type ItemStatus = 'expected' | 'received' | 'assigned' | 'inspected' | 'certified' | 'held' | 'shipped' | 'returned'
+    | 'processing' | 'recheck';
+/** 授权工位可执行的少量加工动作；与可能失去依据的旧结论维度对应。 */
+export type StationAction = 'resize' | 'add_shim' | 'replace_part' | 'engrave' | 'reset_stones' | 'polish';
+/** 旧检查结论维度：四类必检项 plus 戒指特有的刻印、镶石完好。 */
+export type ConclusionKey = Check | 'engraving' | 'stone_setting';
+export type ModState = 'applied' | 'accepted' | 'handed' | 'working' | 'completed' | 'reviewing'
+    | 'approved' | 'rejected';
+export type ConclusionStatus = 'retained' | 'lost_basis' | 'reconfirmed';
 export interface Actor { role: Role; id: string }
 export interface Window { start: number; end: number }
 export interface Policy {
@@ -53,7 +61,8 @@ export interface Handoff {
     photos: Photo[];
     by: string;
     at: number;
-    purpose: 'received' | 'submitted' | 'lab_return' | 'released' | 'return' | 'carrier_return' | 'abort_return';
+    purpose: 'received' | 'submitted' | 'lab_return' | 'released' | 'return' | 'carrier_return' | 'abort_return'
+        | 'processing_send' | 'processing_return' | 'waybill_void';
 }
 export interface Item {
     definition: Declared;
@@ -111,6 +120,16 @@ export interface Certificate {
     issuedBy: string;
     revokedAt?: number;
     revokeReason?: string;
+    /** 加工续办证书：说明它承接哪份旧证、哪些旧结论保留/重新确认、是否重新检测。 */
+    continuation?: ContinuationRef;
+}
+export interface ContinuationRef {
+    modification: string;
+    basedOn: string;
+    method: 'retest' | 'evidence';
+    retained: ConclusionKey[];
+    reconfirmed: ConclusionKey[];
+    retested: boolean;
 }
 export interface Waybill {
     id: string;
@@ -124,6 +143,10 @@ export interface Waybill {
     acceptedBy?: string;
     rejectedAt?: number;
     rejection?: string;
+    /** 因实物进入加工而作废的待取运单：承运人不得再领取。 */
+    voidedAt?: number;
+    voidReason?: string;
+    voidedBy?: string;
 }
 export interface Hold {
     id: string;
@@ -166,10 +189,119 @@ export interface DeliveryReceipt {
     at: number;
     items: {item:string; seal:string; certificate:string}[];
 }
+/** 授权加工工位：登记可做的动作范围与并发容量。 */
+export interface Station {
+    id: string;
+    name: string;
+    actions: StationAction[];
+    materials: Material[];
+    limit: number;
+    registeredAt: number;
+    registeredBy: string;
+}
+/** 买家确认记录：申请必须携带可核对的买家确认事实。 */
+export interface BuyerConfirmation {
+    by: string;
+    at: number;
+    ref?: string;
+    note?: string;
+}
+export interface ScopeAction {
+    action: StationAction;
+    detail: string;
+    target?: string;
+}
+export interface ActionCompletion {
+    action: StationAction;
+    done: boolean;
+    result: string;
+    photos: Photo[];
+    measuredMg?: number;
+}
+/** 旧检查结论在加工后的适用状态。 */
+export interface ConclusionApplicability {
+    key: ConclusionKey;
+    check?: Check;
+    oldOutcome?: 'pass' | 'fail' | 'uncertain';
+    oldReport?: string;
+    status: ConclusionStatus;
+    reason?: string;
+    basis?: string;
+}
+export interface ModificationHandoff {
+    seal: string;
+    /** 交到工位时实际允许执行的动作（不得超出申请约定范围）。 */
+    actions: StationAction[];
+    photos: Photo[];
+    by: string;
+    at: number;
+}
+export interface ModificationCompletion {
+    at: number;
+    by: string;
+    results: ActionCompletion[];
+    photos: Photo[];
+    note?: string;
+    /** 全部约定动作是否都按申请完成。 */
+    complete: boolean;
+}
+export interface ConclusionConfirmation {
+    key: ConclusionKey;
+    pass: boolean;
+    result: string;
+    photos: Photo[];
+    measuredMg?: number;
+}
+export interface ModificationReview {
+    at: number;
+    by: string;
+    decision: 'approve' | 'reject';
+    note: string;
+    photos: Photo[];
+    confirmations: ConclusionConfirmation[];
+    recheckReport?: string;
+}
+/** 改圈口等发货前少量加工的申请—交接—加工—复验—续办全链路。 */
+export interface Modification {
+    id: string;
+    item: string;
+    order: string;
+    merchant: string;
+    station: string;
+    buyer: BuyerConfirmation;
+    reason?: string;
+    scope: ScopeAction[];
+    state: ModState;
+    createdAt: number;
+    createdBy: string;
+    /** 受理时锁定的加工前成品证书，受理即停止其适用。 */
+    oldCertificate?: string;
+    acceptedAt?: number;
+    acceptedBy?: string;
+    stoppedAt?: number;
+    handoff?: ModificationHandoff;
+    takenOverAt?: number;
+    takenOverBy?: string;
+    takeoverPhotos?: Photo[];
+    completion?: ModificationCompletion;
+    conclusions: ConclusionApplicability[];
+    lostKeys: ConclusionKey[];
+    retainedKeys: ConclusionKey[];
+    returnedAt?: number;
+    returnedBy?: string;
+    retested: boolean;
+    recheckReport?: string;
+    review?: ModificationReview;
+    closedAt?: number;
+    newCertificate?: string;
+    /** 因本加工作废的待取运单。 */
+    voidedWaybills: string[];
+}
 export interface State {
     policies: Record<string, Policy>;
     merchants: Record<string, Merchant>;
     labs: Record<string, Lab>;
+    stations: Record<string, Station>;
     orders: Record<string, Order>;
     items: Record<string, Item>;
     assignments: Record<string, Assignment>;
@@ -181,16 +313,34 @@ export interface State {
     incidents: Record<string, Incident>;
     inventory: Record<string, InventoryCheck>;
     deliveries: Record<string, DeliveryReceipt>;
+    modifications: Record<string, Modification>;
     returns: Record<string, import('./orders/returns.js').ReturnNotice>;
     briefings: Record<string, import('./orders/briefing.js').Briefing>;
 
 }
 export const checks: Check[] = ['identity','material','weight','appearance'];
 export const materials: Material[] = ['jade','crystal','pearl','gold','silver'];
+export const stationActions: StationAction[] = ['resize','add_shim','replace_part','engrave','reset_stones','polish'];
+export const conclusionKeys: ConclusionKey[] = ['identity','material','weight','appearance','engraving','stone_setting'];
+export const stationActionLabels: Record<StationAction,string> = {
+    resize: '改圈口', add_shim: '增加垫片', replace_part: '替换零件',
+    engrave: '刻印改动', reset_stones: '重新镶石', polish: '抛光修整',
+};
+/** 动作实际发生后会失去适用依据的旧结论维度（约定范围风险映射）。 */
+export const actionImpact: Record<StationAction, ConclusionKey[]> = {
+    resize: ['weight','appearance'],
+    add_shim: ['weight'],
+    replace_part: ['weight','material'],
+    engrave: ['engraving','appearance'],
+    reset_stones: ['stone_setting','appearance'],
+    polish: ['appearance'],
+};
+export const openModificationStates: ModState[] = ['applied','accepted','handed','working','completed','reviewing'];
 
 export function initial(): State {
-    return {policies:{},merchants:{},labs:{},orders:{},items:{},assignments:{},
-        reports:{},certificates:{},waybills:{},holds:{},seals:{},incidents:{},inventory:{},deliveries:{},returns:{},briefings:{}};
+    return {policies:{},merchants:{},labs:{},stations:{},orders:{},items:{},assignments:{},
+        reports:{},certificates:{},waybills:{},holds:{},seals:{},incidents:{},inventory:{},deliveries:{},
+        modifications:{},returns:{},briefings:{}};
 }
 
 export class DeskError extends Error {

@@ -4,6 +4,7 @@ import {
 } from '../model.js';
 import { transfer,usablePhotos } from '../orders/intake.js';
 import { activeCertificate,openHolds } from './certificate.js';
+import { openModification } from '../processing/modification.js';
 
 interface Piece {
     item:string;
@@ -14,6 +15,10 @@ interface Piece {
 
 export function papersForDispatch(state:State,item:Item,seal?:string) {
     const id=item.definition.id;
+    const modification=openModification(state,id);
+    if (modification) {
+        conflict('modification_open',`实物的加工单 ${modification.id} 尚在${modification.state==='reviewing'?'柜台复验':'加工'}未结案，任何柜员都不能另行发出`);
+    }
     if (item.status!=='certified'||item.custodian!=='desk') {
         conflict('release_state','出库需要柜台保管且有现行证书的货品');
     }
@@ -53,6 +58,9 @@ export function accept(state:State,id:string,seals:string[],actor:Actor,at:numbe
     const row=find(state.waybills,id,'waybill');
     if (row.carrier!==actor.id) {
         forbid('承运人不同于柜台选择');
+    }
+    if (row.voidedAt!==undefined) {
+        conflict('waybill_voided','该运单因实物进入加工已作废，不能再领取');
     }
     if (row.acceptedAt!==undefined||row.rejectedAt!==undefined||row.at>at) {
         conflict('waybill_state','运单已接收或业务时间无效');
